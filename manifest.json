@@ -1,7 +1,7 @@
 {
   "name": "bedrock-usage",
   "displayName": "Bedrock Usage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude Code token use and cost on Amazon Bedrock, priced from the AWS price list.",
   "author": "aichholzer",
   "icon": "icon.svg",

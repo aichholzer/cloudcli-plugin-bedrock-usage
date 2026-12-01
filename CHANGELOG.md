@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0, 2026-12-02
+
+### Added
+
+- A "Billed by AWS" card that reads the Bedrock usage charge from Cost Explorer and shows it beside the estimate,
+  per model and per UTC day. A read happens when its button is pressed and costs US$0.01. It uses the AWS profile
+  named in the Claude Code settings and needs the IAM action `ce:GetCostAndUsage`.
+- The MIT licence.
+
 ## 0.1.0, 2026-12-01
 
 ### Added

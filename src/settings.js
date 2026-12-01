@@ -28,6 +28,7 @@ export const readBedrockSettings = (home) => {
   }
   const configured = Object.values(scopes);
   return {
+    profile: typeof env.AWS_PROFILE === 'string' && env.AWS_PROFILE ? env.AWS_PROFILE : 'default',
     region: REGION.test(env.AWS_REGION ?? '') ? env.AWS_REGION : 'us-east-1',
     scopes,
     defaultScope: configured.length > 0 && configured.every((scope) => scope === 'global') ? 'global' : 'regional'

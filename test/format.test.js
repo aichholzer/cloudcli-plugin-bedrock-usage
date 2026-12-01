@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { compact, niceStep } from '../src/index.js';
+import { compact, niceStep, signed } from '../src/index.js';
+
+test('a difference carries its sign, and none when it rounds to zero', () => {
+  assert.equal(signed(12.3), '+US$12.30');
+  assert.equal(signed(-2352.91), '-US$2,352.91');
+  assert.equal(signed(0), 'US$0.00');
+  assert.equal(signed(-0.004), 'US$0.00');
+});
 
 test('token counts at three significant digits', () => {
   const cases = [

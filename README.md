@@ -3,16 +3,21 @@
 A [CloudCLI](https://github.com/siteboon/claudecodeui) tab for Claude Code on Amazon Bedrock: tokens and estimated
 cost per day, per model, and per project, priced from the AWS price list.
 
-It needs no AWS credentials and no claude.ai login.
+The estimate needs no AWS credentials and no claude.ai login. Comparing it with the bill is optional and needs one
+IAM permission.
 
 ## Install
 
-In CloudCLI, open **Settings > Plugins**, paste this repository's URL, and select **Install**.
+In CloudCLI, open **Settings > Plugins**, paste this repository's URL, and select **Install**:
+
+```
+https://github.com/aichholzer/cloudcli-plugin-bedrock-usage
+```
 
 By hand:
 
 ```bash
-git clone <this repository> ~/.claude-code-ui/plugins/cloudcli-plugin-bedrock-usage
+git clone https://github.com/aichholzer/cloudcli-plugin-bedrock-usage ~/.claude-code-ui/plugins/cloudcli-plugin-bedrock-usage
 ```
 
 The plugin has no dependencies and no build step. The plugin folder has to be a real folder: CloudCLI skips a
@@ -42,6 +47,36 @@ https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationM
 
 The tab lists the rates it applied, with the date AWS gives for each.
 
+## Comparing with the bill
+
+The **Billed by AWS** card reads Cost Explorer and puts the usage charge beside the estimate, per model and per
+day.
+
+- A read happens when the button is pressed, and at no other time. AWS charges US$0.01 per Cost Explorer request.
+  A read is one request unless Cost Explorer pages its answer.
+- The read uses the profile named by `AWS_PROFILE` in the `env` block of `~/.claude/settings.json`, or `default`,
+  with its keys from `~/.aws/credentials`. Static keys are the only kind supported. An SSO, role, or
+  `credential_process` profile has none in that file.
+- That identity needs one IAM action:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": "ce:GetCostAndUsage", "Resource": "*" }]
+}
+```
+
+- One read covers the last 92 days and is kept in `~/.cache/cloudcli-plugin-bedrock-usage/bill.json`. The tab
+  shows that copy until the button is pressed again.
+
+What the two columns hold:
+
+- The bill is the usage charge for every use of Bedrock on the account, with credits, refunds, and tax left out.
+  The estimate is Claude Code on this machine.
+- Cost Explorer works in UTC days. The card compares the same UTC days on both sides, ending on the last full day
+  in the bill.
+- Cost Explorer can run a day behind.
+
 ## Limits
 
 - The figure is an estimate at on-demand list prices, before credits, discounts, and tax. The AWS bill holds the
@@ -65,11 +100,19 @@ reads only new and changed transcripts after that. Deleting the file forces a fu
 npm test
 ```
 
-| File                 | Holds                                                                |
-| -------------------- | -------------------------------------------------------------------- |
-| `src/transcripts.js` | Reading transcripts and keeping the index                            |
-| `src/pricing.js`     | The price file, the rate table, and the cost of a response           |
-| `src/settings.js`    | Region and inference profiles from the Claude Code settings          |
-| `src/history.js`     | Totals per day, model, and project                                   |
-| `src/server.js`      | The plugin server: `GET /usage?days=30&tz=<IANA zone>`               |
-| `src/index.js`       | The tab. One file with no imports: CloudCLI loads it from a Blob URL |
+| File                 | Holds                                                                  |
+| -------------------- | ---------------------------------------------------------------------- |
+| `src/transcripts.js` | Reading transcripts and keeping the index                              |
+| `src/pricing.js`     | The price file, the rate table, and the cost of a response             |
+| `src/settings.js`    | Profile, region, and inference profiles from the Claude Code settings  |
+| `src/history.js`     | Totals per day, model, and project                                     |
+| `src/aws.js`         | Keys from `~/.aws/credentials` and a Signature Version 4 call          |
+| `src/billed.js`      | The Cost Explorer read and the comparison with the estimate            |
+| `src/server.js`      | The plugin server: `GET /usage?days=30&tz=<IANA zone>`, `POST /billed` |
+| `src/index.js`       | The tab. One file with no imports: CloudCLI loads it from a Blob URL   |
+
+## License
+
+Released under the [MIT License](LICENSE).
+
+✌🏼

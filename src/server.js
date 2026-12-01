@@ -3,6 +3,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+import { readCredentials } from './aws.js';
+import { BILL_DAYS, billError, compare, readBill } from './billed.js';
 import { aggregate } from './history.js';
 import { createRateLoader, offerUrl } from './pricing.js';
 import { readBedrockSettings } from './settings.js';
@@ -12,9 +14,16 @@ const HOME = os.homedir();
 const TRANSCRIPTS = path.join(HOME, '.claude', 'projects');
 const CACHE_DIR = path.join(HOME, '.cache', 'cloudcli-plugin-bedrock-usage');
 const INDEX_FILE = path.join(CACHE_DIR, 'transcripts.json');
+const BILL_FILE = path.join(CACHE_DIR, 'bill.json');
 const INDEX_VERSION = 1;
 
 const loadRates = createRateLoader({ cacheDir: CACHE_DIR });
+
+const writeCache = (file, value) => {
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value));
+  fs.renameSync(`${file}.tmp`, file);
+};
 
 // ── Transcript index ───────────────────────────────────────────────────
 //
@@ -43,15 +52,43 @@ const refresh = () => {
     .then((changed) => {
       scannedAt = Date.now();
       if (changed) {
-        fs.mkdirSync(CACHE_DIR, { recursive: true });
-        fs.writeFileSync(`${INDEX_FILE}.tmp`, JSON.stringify(index));
-        fs.renameSync(`${INDEX_FILE}.tmp`, INDEX_FILE);
+        writeCache(INDEX_FILE, index);
       }
     })
     .finally(() => {
       refreshing = null;
     });
   return refreshing;
+};
+
+// ── The bill ───────────────────────────────────────────────────────────
+//
+// A read of Cost Explorer costs USD 0.01. It happens on POST /billed only,
+// which the tab sends when its button is pressed. GET /usage shows the last
+// read from disk and never calls AWS.
+
+const cachedBill = () => {
+  try {
+    return JSON.parse(fs.readFileSync(BILL_FILE, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+const refreshBill = async () => {
+  const { profile } = readBedrockSettings(HOME);
+  const credentials = readCredentials(HOME, profile);
+  if (!credentials) {
+    return {
+      error: `The ${profile} profile has no access key in ~/.aws/credentials. Reading the bill needs static keys.`
+    };
+  }
+  try {
+    writeCache(BILL_FILE, await readBill({ credentials }));
+    return { ok: true };
+  } catch (err) {
+    return { error: billError(err, profile) };
+  }
 };
 
 // ── GET /usage ─────────────────────────────────────────────────────────
@@ -69,17 +106,25 @@ const usage = async (params) => {
   const settings = readBedrockSettings(HOME);
   const [rates] = await Promise.all([loadRates(settings.region), refresh()]);
   const files = Object.values(index.files);
+  const common = { files: index.files, table: rates.table, settings, home: HOME };
+  const bill = cachedBill();
   return {
-    ...aggregate({
-      files: index.files,
-      days,
-      now: Date.now(),
-      timeZone: zoneOf(params.get('tz')),
-      table: rates.table,
-      settings,
-      home: HOME
-    }),
+    ...aggregate({ ...common, days, now: Date.now(), timeZone: zoneOf(params.get('tz')) }),
+    // The bill is in UTC days. The estimate beside it covers the same days,
+    // ending on the last full day the bill holds.
+    billed: bill
+      ? compare(
+          bill,
+          aggregate({
+            ...common,
+            days: Math.min(days, BILL_DAYS),
+            now: Date.parse(`${bill.to}T23:59:59Z`),
+            timeZone: 'UTC'
+          })
+        )
+      : null,
     pricing: {
+      profile: settings.profile,
       region: settings.region,
       defaultScope: settings.defaultScope,
       source: offerUrl(settings.region),
@@ -104,6 +149,11 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/usage') {
       res.end(JSON.stringify(await usage(url.searchParams)));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/billed') {
+      // A failed read answers 200 with `error`: the host shows only the status of a failed call.
+      res.end(JSON.stringify(await refreshBill()));
       return;
     }
     res.writeHead(404);

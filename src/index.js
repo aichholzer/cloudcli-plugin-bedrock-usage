@@ -75,6 +75,14 @@ const STYLE = `
 .bu-note { color: var(--bu-ink-2); font-size: 12px; }
 .bu-note p { margin: 0 0 4px; }
 .bu-warn { display: flex; align-items: flex-start; gap: 8px; }
+.bu-card > .bu-warn { margin-bottom: 10px; }
+.bu-root button { white-space: nowrap; }
+.bu-root button:disabled { opacity: 0.6; cursor: default; }
+.bu-head { flex-wrap: wrap; }
+.bu-row:last-child { margin-bottom: 0; }
+.bu-figs { display: flex; flex-wrap: wrap; gap: 8px 32px; margin-bottom: 10px; }
+.bu-figure { font-size: 18px; font-weight: 600; line-height: 1.3; }
+.bu-row { margin: 10px 0; }
 .bu-warn svg { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--bu-warning); }
 .bu-empty { color: var(--bu-ink-2); padding: 24px 0; text-align: center; }
 `;
@@ -123,10 +131,11 @@ const stamp = (ms) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const warning = (text) =>
+/** A warning with its icon: a card of its own, or a line inside a card. */
+const warning = (text, inside = false) =>
   el(
     'div',
-    { class: 'bu-card bu-warn', role: 'status' },
+    { class: inside ? 'bu-warn' : 'bu-card bu-warn', role: 'status' },
     svg(
       'svg',
       { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' },
@@ -378,6 +387,59 @@ const rates = ({ byModel, pricing }) => {
   );
 };
 
+/** A difference with its sign. One that rounds to zero carries none. */
+export const signed = (value) => {
+  const cents = Math.round(Math.abs(value) * 100);
+  return `${cents === 0 ? '' : value < 0 ? '-' : '+'}${usd(cents / 100)}`;
+};
+
+/** The bill beside the estimate: three figures for the range, a row per model, and a row per day on request. */
+const billedBody = (billed, showDays, toggleDays) => {
+  const gap = billed.totals.billed - billed.totals.estimate;
+  const figure = (label, value, sub) =>
+    el(
+      'div',
+      {},
+      el('div', { class: 'bu-label' }, label),
+      el('div', { class: 'bu-figure' }, value),
+      sub && el('div', { class: 'bu-sub' }, sub)
+    );
+  const row = (name, entry) => [name, usd(entry.billed), usd(entry.estimate), signed(entry.billed - entry.estimate)];
+  return [
+    el(
+      'div',
+      { class: 'bu-figs' },
+      figure('Billed', usd(billed.totals.billed)),
+      figure('Estimate', usd(billed.totals.estimate)),
+      figure('Bill minus estimate', signed(gap), `${share(Math.abs(gap), billed.totals.billed)} of the bill`)
+    ),
+    table(
+      ['Model', 'Billed', 'Estimate', 'Bill minus estimate'],
+      billed.byModel.map((model) => row(model.name, model))
+    ),
+    el(
+      'div',
+      { class: 'bu-row' },
+      el('button', { type: 'button', class: 'bu-btn', onclick: toggleDays }, showDays ? 'Hide days' : 'Show days')
+    ),
+    showDays &&
+      table(
+        ['Day, UTC', 'Billed', 'Estimate', 'Bill minus estimate'],
+        [...billed.daily].reverse().map((entry) => row(entry.date, entry))
+      ),
+    el(
+      'div',
+      { class: 'bu-note bu-row' },
+      el(
+        'p',
+        {},
+        `Read ${stamp(billed.readAt)}. The bill is the usage charge for all Bedrock use on the account. ` +
+          'The estimate is Claude Code on this machine, for the same days. Cost Explorer can run a day behind.'
+      )
+    )
+  ];
+};
+
 const notes = ({ pricing, transcripts }) =>
   el(
     'div',
@@ -407,7 +469,16 @@ const cleanups = new WeakMap();
 
 export const mount = (container, api) => {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const state = { days: 30, view: 'chart', data: null, error: null, loading: false };
+  const state = {
+    days: 30,
+    view: 'chart',
+    data: null,
+    error: null,
+    loading: false,
+    billBusy: false,
+    billError: null,
+    showDays: false
+  };
   const style = el('style');
   style.textContent = STYLE;
   const root = el('div', { class: 'bu-root', 'data-theme': api.context.theme });
@@ -498,6 +569,57 @@ export const mount = (container, api) => {
     );
   };
 
+  // The one paid call. It runs when the button is pressed and at no other time.
+  const readBill = async () => {
+    state.billBusy = true;
+    state.billError = null;
+    render();
+    try {
+      const result = await api.rpc('POST', '/billed');
+      state.billError = result?.error ?? null;
+    } catch (err) {
+      state.billError = err?.message ?? String(err);
+    }
+    state.billBusy = false;
+    load();
+  };
+
+  const billedCard = ({ billed, pricing }) => {
+    const label = state.billBusy ? 'Reading the bill' : billed ? 'Read again, US$0.01' : 'Read the bill, US$0.01';
+    const toggleDays = () => {
+      state.showDays = !state.showDays;
+      render();
+    };
+    return el(
+      'div',
+      { class: 'bu-card' },
+      el(
+        'div',
+        { class: 'bu-head' },
+        el(
+          'div',
+          { class: 'bu-h' },
+          billed ? `Billed by AWS, ${billed.from} to ${billed.to}, UTC days` : 'Billed by AWS'
+        ),
+        el('button', { type: 'button', class: 'bu-btn', disabled: state.billBusy, onclick: readBill }, label)
+      ),
+      state.billError && warning(state.billError, true),
+      billed
+        ? billedBody(billed, state.showDays, toggleDays)
+        : el(
+            'div',
+            { class: 'bu-note' },
+            el(
+              'p',
+              {},
+              'Compare the estimate with the bill in Cost Explorer. One read costs US$0.01 and needs the IAM action ',
+              el('code', {}, 'ce:GetCostAndUsage'),
+              ` on the ${pricing.profile} profile. Nothing is read until the button is pressed.`
+            )
+          )
+    );
+  };
+
   const body = () => {
     const { data, error } = state;
     if (!data) {
@@ -531,6 +653,7 @@ export const mount = (container, api) => {
         data.byProject.map((project) => ({ ...project, label: project.project })),
         data.totals.cost
       ),
+      billedCard(data),
       rates(data),
       notes(data)
     ];
