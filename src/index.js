@@ -1,0 +1,559 @@
+// The tab's frontend. The host fetches this file and imports it from a Blob URL,
+// and a Blob URL resolves no relative imports. Everything the tab needs is here.
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const RANGES = [7, 30, 90];
+const CHART_HEIGHT = 220;
+
+const STYLE = `
+.bu-root {
+  --bu-plane: hsl(var(--background, 44 22% 96%));
+  --bu-surface: hsl(var(--card, 0 0% 100%));
+  --bu-ink: hsl(var(--foreground, 36 25% 4%));
+  --bu-ink-2: hsl(var(--muted-foreground, 40 5% 44%));
+  --bu-line: hsl(var(--border, 44 14% 87%));
+  --bu-series: #257de0;
+  --bu-warning: #fbb315;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 16px;
+  background: var(--bu-plane);
+  color: var(--bu-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.bu-root[data-theme='dark'] { --bu-series: #338ced; }
+.bu-root * { box-sizing: border-box; }
+.bu-wrap { max-width: 1100px; margin: 0 auto; display: grid; gap: 12px; }
+.bu-wrap > *, .bu-body > * { min-width: 0; }
+.bu-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bu-title { font-size: 15px; font-weight: 600; margin-right: auto; }
+.bu-seg { display: inline-flex; border: 1px solid var(--bu-line); border-radius: 8px; overflow: hidden; }
+.bu-root button {
+  font: inherit; color: var(--bu-ink); background: var(--bu-surface); border: 0; padding: 5px 12px; cursor: pointer;
+}
+.bu-seg button + button { border-left: 1px solid var(--bu-line); }
+.bu-seg button[aria-pressed='true'] { background: var(--bu-ink); color: var(--bu-surface); }
+.bu-root button.bu-btn { border: 1px solid var(--bu-line); border-radius: 8px; }
+.bu-root button:focus-visible, .bu-hit:focus-visible { outline: 2px solid var(--bu-series); outline-offset: 1px; }
+.bu-body { display: grid; gap: 12px; transition: opacity 0.15s; }
+.bu-busy .bu-body { opacity: 0.5; }
+.bu-card { background: var(--bu-surface); border: 1px solid var(--bu-line); border-radius: 10px; padding: 14px 16px; }
+.bu-tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.bu-hero { grid-column: span 2; }
+.bu-label { color: var(--bu-ink-2); font-size: 12px; }
+.bu-value { font-size: 24px; font-weight: 600; line-height: 1.2; margin-top: 2px; }
+.bu-hero .bu-value { font-size: 48px; line-height: 1.1; letter-spacing: -0.02em; }
+.bu-sub { color: var(--bu-ink-2); font-size: 12px; margin-top: 4px; }
+.bu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.bu-h { font-size: 13px; font-weight: 600; }
+.bu-chart { position: relative; }
+.bu-chart svg { display: block; width: 100%; height: ${CHART_HEIGHT}px; }
+.bu-chart text { fill: var(--bu-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.bu-grid { stroke: var(--bu-line); stroke-width: 1; }
+.bu-axis { stroke: var(--bu-ink-2); stroke-opacity: 0.45; stroke-width: 1; }
+.bu-col { fill: var(--bu-series); }
+.bu-hit { fill: transparent; outline: none; }
+.bu-hit:hover + .bu-col, .bu-hit:focus + .bu-col { fill-opacity: 0.7; }
+.bu-tip {
+  position: absolute; z-index: 2; pointer-events: none; min-width: 170px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bu-surface); border: 1px solid var(--bu-line); box-shadow: 0 4px 16px rgb(0 0 0 / 0.14);
+}
+.bu-tip strong { display: block; font-size: 15px; }
+.bu-tip span { display: block; color: var(--bu-ink-2); font-size: 12px; }
+.bu-scroll { overflow-x: auto; }
+.bu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.bu-table th {
+  text-align: right; font-weight: 500; font-size: 12px; color: var(--bu-ink-2); padding: 6px 8px;
+  border-bottom: 1px solid var(--bu-line); white-space: nowrap;
+}
+.bu-table td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--bu-line); white-space: nowrap; }
+.bu-table tr:last-child td { border-bottom: 0; }
+.bu-table th:first-child, .bu-table td:first-child { text-align: left; padding-left: 0; }
+.bu-table td.bu-meter { width: 26%; min-width: 110px; }
+.bu-fill { height: 8px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--bu-series); }
+.bu-note { color: var(--bu-ink-2); font-size: 12px; }
+.bu-note p { margin: 0 0 4px; }
+.bu-warn { display: flex; align-items: flex-start; gap: 8px; }
+.bu-warn svg { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--bu-warning); }
+.bu-empty { color: var(--bu-ink-2); padding: 24px 0; text-align: center; }
+`;
+
+// ── DOM and number helpers ─────────────────────────────────────────────
+
+const build = (node, attrs, children) => {
+  for (const [name, value] of Object.entries(attrs)) {
+    if (name.startsWith('on')) {
+      node.addEventListener(name.slice(2), value);
+    } else if (value !== null && value !== undefined && value !== false) {
+      node.setAttribute(name, value);
+    }
+  }
+  node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  return node;
+};
+const el = (tag, attrs = {}, ...children) => build(document.createElement(tag), attrs, children);
+const svg = (tag, attrs = {}, ...children) => build(document.createElementNS(SVG_NS, tag), attrs, children);
+
+const number = (value, digits = 0) =>
+  value.toLocaleString('en-AU', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const usd = (value) => `US$${number(value, 2)}`;
+/** Three significant digits: 52.3K, 186M, 5.37B. */
+export const compact = (value) => {
+  for (const [size, suffix] of [
+    [1e9, 'B'],
+    [1e6, 'M'],
+    [1e3, 'K']
+  ]) {
+    // 999,950 rounds to 1M. It is never shown as 1000K.
+    if (value >= size * 0.9995) {
+      const scaled = value / size;
+      const text = scaled >= 99.95 ? String(Math.round(scaled)) : scaled.toFixed(scaled >= 9.995 ? 1 : 2);
+      return `${text.includes('.') ? text.replace(/\.?0+$/, '') : text}${suffix}`;
+    }
+  }
+  return String(value);
+};
+const share = (part, whole) => (whole > 0 ? `${number((part / whole) * 100, 1)}%` : '0.0%');
+const cacheWrite = (tokens) => tokens.cacheWrite5m + tokens.cacheWrite1h;
+const allTokens = (tokens) => tokens.input + tokens.output + tokens.cacheRead + cacheWrite(tokens);
+const stamp = (ms) => {
+  const date = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+const warning = (text) =>
+  el(
+    'div',
+    { class: 'bu-card bu-warn', role: 'status' },
+    svg(
+      'svg',
+      { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' },
+      svg('path', { d: 'M12 3 2 21h20L12 3z', 'stroke-linejoin': 'round' }),
+      svg('path', { d: 'M12 10v5M12 18v.5', 'stroke-linecap': 'round' })
+    ),
+    el('span', {}, text)
+  );
+
+const table = (headers, rows) =>
+  el(
+    'div',
+    { class: 'bu-scroll' },
+    el(
+      'table',
+      { class: 'bu-table' },
+      el(
+        'thead',
+        {},
+        el(
+          'tr',
+          {},
+          headers.map((header) => el('th', { scope: 'col' }, header))
+        )
+      ),
+      el(
+        'tbody',
+        {},
+        rows.map((cells) =>
+          el(
+            'tr',
+            {},
+            cells.map((cell) => (cell instanceof Node ? cell : el('td', {}, cell)))
+          )
+        )
+      )
+    )
+  );
+
+// ── Sections ───────────────────────────────────────────────────────────
+
+const tiles = ({ totals, range }) => {
+  const tile = (label, value, sub, hero) =>
+    el(
+      'div',
+      { class: hero ? 'bu-card bu-hero' : 'bu-card' },
+      el('div', { class: 'bu-label' }, label),
+      el('div', { class: 'bu-value' }, value),
+      el('div', { class: 'bu-sub' }, sub)
+    );
+  const { tokens } = totals;
+  return el(
+    'div',
+    { class: 'bu-tiles' },
+    tile('Estimated cost', usd(totals.cost), `${range.from} to ${range.to}`, true),
+    tile(
+      'Tokens',
+      compact(allTokens(tokens)),
+      `${compact(tokens.cacheRead)} cache read, ${compact(cacheWrite(tokens))} cache write, ` +
+        `${compact(tokens.output)} output, ${compact(tokens.input)} input`
+    ),
+    tile('Responses', number(totals.responses), `${number(totals.sessions)} sessions`)
+  );
+};
+
+/** The axis step nearest `raw` among 1, 2, 5, and their powers of ten. */
+export const niceStep = (raw) => {
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const lead = raw / power;
+  return (lead < 1.5 ? 1 : lead < 3.5 ? 2 : lead < 7.5 ? 5 : 10) * power;
+};
+
+const tooltipFor = (day) => [
+  el('strong', {}, usd(day.cost)),
+  el('span', {}, day.date),
+  el('span', {}, `${number(day.responses)} responses`),
+  el(
+    'span',
+    {},
+    `${compact(day.tokens.cacheRead)} cache read, ${compact(cacheWrite(day.tokens))} cache write, ` +
+      `${compact(day.tokens.output)} output`
+  )
+];
+
+/** Columns, one per day. One series, so one colour and no legend. */
+const drawChart = (host, daily) => {
+  const width = Math.max(host.clientWidth, 280);
+  const margin = { top: 12, right: 8, bottom: 24, left: 52 };
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = CHART_HEIGHT - margin.top - margin.bottom;
+  const peak = Math.max(...daily.map((day) => day.cost));
+  const step = niceStep(peak > 0 ? peak / 4 : 0.25);
+  const top = Math.max(step, Math.ceil(peak / step) * step);
+  const y = (value) => margin.top + plotHeight - (value / top) * plotHeight;
+  const band = plotWidth / daily.length;
+  const bar = Math.max(1, Math.min(24, band - 2));
+  const labelEvery = Math.ceil(daily.length / Math.max(1, Math.floor(plotWidth / 48)));
+  const tick = (value) => (top >= 10000 ? compact(value) : number(value, value % 1 === 0 ? 0 : 2));
+
+  const tip = el('div', { class: 'bu-tip', hidden: '' });
+  const show = (day, centre, barTop) => {
+    tip.replaceChildren(...tooltipFor(day));
+    tip.hidden = false;
+    const left = Math.min(Math.max(centre - tip.offsetWidth / 2, 0), width - tip.offsetWidth);
+    tip.style.left = `${left}px`;
+    tip.style.top = `${Math.max(barTop - tip.offsetHeight - 8, 0)}px`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+  };
+
+  const chart = svg('svg', {
+    viewBox: `0 0 ${width} ${CHART_HEIGHT}`,
+    role: 'group',
+    'aria-label': 'Estimated cost per day'
+  });
+  for (let value = 0; value <= top + step / 2; value += step) {
+    chart.append(
+      svg('line', {
+        class: value === 0 ? 'bu-axis' : 'bu-grid',
+        x1: margin.left,
+        x2: width - margin.right,
+        y1: y(value),
+        y2: y(value)
+      }),
+      svg('text', { x: margin.left - 8, y: y(value) + 4, 'text-anchor': 'end' }, tick(value))
+    );
+  }
+  daily.forEach((day, i) => {
+    const x = margin.left + i * band + (band - bar) / 2;
+    const barTop = y(day.cost);
+    const radius = Math.min(4, bar / 2, margin.top + plotHeight - barTop);
+    const reveal = () => show(day, x + bar / 2, barTop);
+    chart.append(
+      svg('rect', {
+        class: 'bu-hit',
+        x: margin.left + i * band,
+        y: margin.top,
+        width: band,
+        height: plotHeight,
+        tabindex: 0,
+        role: 'img',
+        'aria-label': `${day.date}: ${usd(day.cost)}, ${number(day.responses)} responses`,
+        onpointerenter: reveal,
+        onpointerleave: hide,
+        onfocus: reveal,
+        onblur: hide
+      })
+    );
+    if (day.cost > 0) {
+      const base = margin.top + plotHeight;
+      chart.append(
+        svg('path', {
+          class: 'bu-col',
+          'pointer-events': 'none',
+          d:
+            `M${x},${base} L${x},${barTop + radius} Q${x},${barTop} ${x + radius},${barTop} ` +
+            `L${x + bar - radius},${barTop} Q${x + bar},${barTop} ${x + bar},${barTop + radius} L${x + bar},${base} Z`
+        })
+      );
+    }
+    if (i % labelEvery === 0) {
+      chart.append(svg('text', { x: x + bar / 2, y: CHART_HEIGHT - 6, 'text-anchor': 'middle' }, day.date.slice(5)));
+    }
+  });
+  host.replaceChildren(chart, tip);
+};
+
+const dailyTable = (daily) =>
+  table(
+    ['Day', 'Cost', 'Responses', 'Input', 'Output', 'Cache read', 'Cache write'],
+    [...daily]
+      .reverse()
+      .map((day) => [
+        day.date,
+        usd(day.cost),
+        number(day.responses),
+        compact(day.tokens.input),
+        compact(day.tokens.output),
+        compact(day.tokens.cacheRead),
+        compact(cacheWrite(day.tokens))
+      ])
+  );
+
+/** Ranked rows, largest first: a name, a bar on a shared baseline, and the figures. */
+const ranked = (title, first, rows, total) => {
+  const peak = Math.max(...rows.map((row) => row.cost), 0);
+  return el(
+    'div',
+    { class: 'bu-card' },
+    el('div', { class: 'bu-head' }, el('div', { class: 'bu-h' }, title)),
+    table(
+      [first, '', 'Cost', 'Share', 'Responses', 'Input', 'Output', 'Cache read', 'Cache write'],
+      rows.map((row) => [
+        row.label,
+        el(
+          'td',
+          { class: 'bu-meter' },
+          el('div', { class: 'bu-fill', style: `width:${peak > 0 ? (row.cost / peak) * 100 : 0}%` })
+        ),
+        row.unpricedResponses === row.responses ? 'no rate' : usd(row.cost),
+        share(row.cost, total),
+        number(row.responses),
+        compact(row.tokens.input),
+        compact(row.tokens.output),
+        compact(row.tokens.cacheRead),
+        compact(cacheWrite(row.tokens))
+      ])
+    )
+  );
+};
+
+const rates = ({ byModel, pricing }) => {
+  // A rate is shown in full: 4.125 stays 4.125.
+  const rate = (value) =>
+    typeof value === 'number'
+      ? value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+      : 'none';
+  return el(
+    'div',
+    { class: 'bu-card' },
+    el(
+      'div',
+      { class: 'bu-head' },
+      el('div', { class: 'bu-h' }, `Rates applied, US$ per million tokens, ${pricing.region}`)
+    ),
+    table(
+      [
+        'Model',
+        'Priced as',
+        'Input',
+        'Output',
+        'Cache read',
+        'Cache write 5 min',
+        'Cache write 1 h',
+        'In effect since'
+      ],
+      byModel.map((model) => [
+        model.name,
+        model.rates ? model.scope : 'no rate',
+        rate(model.rates?.input),
+        rate(model.rates?.output),
+        rate(model.rates?.cacheRead),
+        rate(model.rates?.cacheWrite5m),
+        rate(model.rates?.cacheWrite1h),
+        model.effective ? model.effective.slice(0, 10) : ''
+      ])
+    )
+  );
+};
+
+const notes = ({ pricing, transcripts }) =>
+  el(
+    'div',
+    { class: 'bu-note' },
+    el(
+      'p',
+      {},
+      pricing.fetchedAt
+        ? `Prices: AWS price list for ${pricing.region}, published ${(pricing.published ?? '').slice(0, 10)}, ` +
+            `read ${stamp(pricing.fetchedAt)}. Every day is priced at these rates.`
+        : 'Prices: none loaded.'
+    ),
+    el(
+      'p',
+      {},
+      `Tokens: ${number(transcripts.files)} transcripts under ~/.claude/projects, each response counted once. A `,
+      el('code', {}, 'global.'),
+      ' inference profile in the Claude Code settings is priced at the global rate. Every other profile is priced ',
+      'at the regional rate.'
+    ),
+    el('p', {}, 'This is an estimate at list prices. The AWS bill holds the amount charged.')
+  );
+
+// ── Mount ──────────────────────────────────────────────────────────────
+
+const cleanups = new WeakMap();
+
+export const mount = (container, api) => {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const state = { days: 30, view: 'chart', data: null, error: null, loading: false };
+  const style = el('style');
+  style.textContent = STYLE;
+  const root = el('div', { class: 'bu-root', 'data-theme': api.context.theme });
+  container.replaceChildren(style, root);
+  let observer = null;
+  let ticket = 0;
+
+  const load = async () => {
+    const mine = ++ticket;
+    state.loading = true;
+    state.error = null;
+    render();
+    try {
+      const data = await api.rpc('GET', `/usage?days=${state.days}&tz=${encodeURIComponent(timeZone)}`);
+      if (mine !== ticket) {
+        return;
+      }
+      state.data = data;
+    } catch (err) {
+      if (mine !== ticket) {
+        return;
+      }
+      state.error = err?.message ?? String(err);
+    }
+    state.loading = false;
+    render();
+  };
+
+  const header = () =>
+    el(
+      'div',
+      { class: 'bu-bar' },
+      el('div', { class: 'bu-title' }, 'Bedrock usage'),
+      el(
+        'div',
+        { class: 'bu-seg', role: 'group', 'aria-label': 'Range' },
+        RANGES.map((days) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              'aria-pressed': String(state.days === days),
+              onclick: () => {
+                state.days = days;
+                load();
+              }
+            },
+            `${days} days`
+          )
+        )
+      ),
+      el('button', { type: 'button', class: 'bu-btn', onclick: load }, 'Refresh')
+    );
+
+  const chartCard = (data) => {
+    let body;
+    if (data.totals.responses === 0) {
+      body = el('div', { class: 'bu-empty' }, 'No responses in this range.');
+    } else if (state.view === 'table') {
+      body = dailyTable(data.daily);
+    } else {
+      body = el('div', { class: 'bu-chart' });
+      // Drawn at the pixel width of the card, and again when that width changes.
+      observer = new ResizeObserver(() => drawChart(body, data.daily));
+      observer.observe(body);
+    }
+    return el(
+      'div',
+      { class: 'bu-card' },
+      el(
+        'div',
+        { class: 'bu-head' },
+        el('div', { class: 'bu-h' }, 'Cost per day, US$'),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'bu-btn',
+            onclick: () => {
+              state.view = state.view === 'chart' ? 'table' : 'chart';
+              render();
+            }
+          },
+          state.view === 'chart' ? 'Show as table' : 'Show as chart'
+        )
+      ),
+      body
+    );
+  };
+
+  const body = () => {
+    const { data, error } = state;
+    if (!data) {
+      return error
+        ? [warning(`Usage could not be loaded: ${error}`)]
+        : [
+            el(
+              'div',
+              { class: 'bu-card bu-empty' },
+              'Reading transcripts. A first read takes about ten seconds per gigabyte.'
+            )
+          ];
+    }
+    const unpriced = data.totals.unpricedResponses;
+    return [
+      error && warning(`The refresh failed: ${error}. The figures below are from the last read.`),
+      data.pricing.error && warning(`The AWS price list could not be read: ${data.pricing.error}.`),
+      unpriced > 0 &&
+        warning(`${number(unpriced)} responses have no rate. Their tokens are counted and their cost is left out.`),
+      tiles(data),
+      chartCard(data),
+      ranked(
+        'By model',
+        'Model',
+        data.byModel.map((model) => ({ ...model, label: model.name })),
+        data.totals.cost
+      ),
+      ranked(
+        'By project',
+        'Project',
+        data.byProject.map((project) => ({ ...project, label: project.project })),
+        data.totals.cost
+      ),
+      rates(data),
+      notes(data)
+    ];
+  };
+
+  const render = () => {
+    observer?.disconnect();
+    observer = null;
+    root.classList.toggle('bu-busy', state.loading);
+    root.replaceChildren(el('div', { class: 'bu-wrap' }, header(), el('div', { class: 'bu-body' }, body())));
+  };
+
+  const stopContext = api.onContextChange((context) => root.setAttribute('data-theme', context.theme));
+  cleanups.set(container, () => {
+    ticket += 1;
+    stopContext();
+    observer?.disconnect();
+  });
+  load();
+};
+
+export const unmount = (container) => {
+  cleanups.get(container)?.();
+  cleanups.delete(container);
+  container.replaceChildren();
+};
