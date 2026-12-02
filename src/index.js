@@ -123,7 +123,7 @@ export const compact = (value) => {
   return String(value);
 };
 const share = (part, whole) => (whole > 0 ? `${number((part / whole) * 100, 1)}%` : '0.0%');
-const cacheWrite = (tokens) => tokens.cacheWrite5m + tokens.cacheWrite1h;
+const cacheWrite = (tokens) => tokens.cacheWrite5m + tokens.cacheWrite1h + (tokens.cacheWrite30m ?? 0);
 const allTokens = (tokens) => tokens.input + tokens.output + tokens.cacheRead + cacheWrite(tokens);
 const stamp = (ms) => {
   const date = new Date(ms);
@@ -348,39 +348,35 @@ const ranked = (title, first, rows, total) => {
   );
 };
 
-const rates = ({ byModel, pricing }) => {
+const rates = ({ byModel }) => {
   // A rate is shown in full: 4.125 stays 4.125.
   const rate = (value) =>
     typeof value === 'number'
       ? value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
       : 'none';
+  // A cache write is priced by how long it is kept, and each provider keeps it for its own lengths of time.
+  const writes = (model) =>
+    [
+      ['cacheWrite5m', '5 min'],
+      ['cacheWrite30m', '30 min'],
+      ['cacheWrite1h', '1 h']
+    ]
+      .filter(([type]) => typeof model.rates?.[type] === 'number')
+      .map(([type, kept]) => `${rate(model.rates[type])} (${kept})`)
+      .join(', ') || 'none';
   return el(
     'div',
     { class: 'bu-card' },
-    el(
-      'div',
-      { class: 'bu-head' },
-      el('div', { class: 'bu-h' }, `Rates applied, US$ per million tokens, ${pricing.region}`)
-    ),
+    el('div', { class: 'bu-head' }, el('div', { class: 'bu-h' }, 'Rates applied, US$ per million tokens')),
     table(
-      [
-        'Model',
-        'Priced as',
-        'Input',
-        'Output',
-        'Cache read',
-        'Cache write 5 min',
-        'Cache write 1 h',
-        'In effect since'
-      ],
+      ['Model', 'Priced as', 'Input', 'Output', 'Cache read', 'Cache write', 'In effect since'],
       byModel.map((model) => [
         model.name,
-        model.rates ? model.scope : 'no rate',
+        model.rates ? [model.region, model.scope].filter(Boolean).join(', ') : 'no rate',
         rate(model.rates?.input),
         rate(model.rates?.output),
         rate(model.rates?.cacheRead),
-        rate(model.rates?.cacheWrite5m),
-        rate(model.rates?.cacheWrite1h),
+        writes(model),
         model.effective ? model.effective.slice(0, 10) : ''
       ])
     )
@@ -439,36 +435,48 @@ const billedBody = (billed, showDays, toggleDays) => {
       el(
         'p',
         {},
-        'The bill is the usage charge for all Bedrock use on the account. The estimate is Claude Code on this ' +
-          'machine, for the same days. A bill above the estimate is use the transcripts here do not hold: another ' +
-          'machine, another tool, or a deleted session.'
+        'The bill is the usage charge for all Bedrock use on the account. The estimate is Claude Code and Codex on ' +
+          'this machine, for the same days. A bill above the estimate is use the session files here do not hold: ' +
+          'another machine, another tool, or a deleted session.'
       )
     )
   ];
 };
 
-const notes = ({ pricing, transcripts }) =>
-  el(
+const notes = ({ pricing, transcripts, codexLeftOut }) => {
+  const regions = [...new Set([pricing.region, ...(pricing.codexRegions ?? [])])].join(' and ');
+  return el(
     'div',
     { class: 'bu-note' },
     el(
       'p',
       {},
       pricing.fetchedAt
-        ? `Prices: AWS price list for ${pricing.region}, published ${(pricing.published ?? '').slice(0, 10)}, ` +
+        ? `Prices: AWS price list for ${regions}, published ${(pricing.published ?? '').slice(0, 10)}, ` +
             `read ${stamp(pricing.fetchedAt)}. Every day is priced at these rates.`
         : 'Prices: none loaded.'
     ),
     el(
       'p',
       {},
-      `Tokens: ${number(transcripts.files)} transcripts under ~/.claude/projects, each response counted once. A `,
+      `Tokens: ${number(transcripts.files)} Claude Code transcripts and ${number(transcripts.codexFiles ?? 0)} Codex ` +
+        'session files, each response counted once. A ',
       el('code', {}, 'global.'),
-      ' inference profile in the Claude Code settings is priced at the global rate. Every other profile is priced ',
-      'at the regional rate.'
+      ' inference profile, in the Claude Code settings or in a Codex model id, is priced at the global rate. ',
+      'Every other is priced at the regional rate.'
     ),
+    codexLeftOut?.sessions > 0 &&
+      el(
+        'p',
+        {},
+        codexLeftOut.sessions === 1
+          ? '1 Codex session in this range ran on a provider other than Amazon Bedrock. It is left out.'
+          : `${number(codexLeftOut.sessions)} Codex sessions in this range ran on a provider other than Amazon ` +
+              'Bedrock. They are left out.'
+      ),
     el('p', {}, 'This is an estimate at list prices. The AWS bill holds the amount charged.')
   );
+};
 
 // ── Mount ──────────────────────────────────────────────────────────────
 
@@ -664,6 +672,14 @@ export const mount = (container, api) => {
         data.byProject.map((project) => ({ ...project, label: project.project })),
         data.totals.cost
       ),
+      // One tool is the whole total, and a table of one row says nothing.
+      data.byTool?.length > 1 &&
+        ranked(
+          'By tool',
+          'Tool',
+          data.byTool.map((tool) => ({ ...tool, label: tool.tool })),
+          data.totals.cost
+        ),
       billedCard(data),
       rates(data),
       notes(data)

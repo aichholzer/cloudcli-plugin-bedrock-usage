@@ -5,13 +5,15 @@ import path from 'node:path';
 
 import { readCredentials } from './aws.js';
 import { BILL_DAYS, BILL_VERSION, billError, compare, readBill } from './billed.js';
+import { parseRollout } from './codex.js';
 import { aggregate } from './history.js';
 import { createRateLoader, offerUrl } from './pricing.js';
-import { readBedrockSettings } from './settings.js';
-import { refreshIndex } from './transcripts.js';
+import { readBedrockSettings, readCodexProviders } from './settings.js';
+import { parseClaude, refreshIndex } from './transcripts.js';
 
 const HOME = os.homedir();
 const TRANSCRIPTS = path.join(HOME, '.claude', 'projects');
+const ROLLOUTS = path.join(HOME, '.codex', 'sessions');
 const CACHE_DIR = path.join(HOME, '.cache', 'cloudcli-plugin-bedrock-usage');
 const INDEX_FILE = path.join(CACHE_DIR, 'transcripts.json');
 const BILL_FILE = path.join(CACHE_DIR, 'bill.json');
@@ -29,18 +31,19 @@ const writeCache = (file, value) => {
 //
 // Reading every transcript takes about ten seconds per gigabyte. The index
 // keeps each file's responses on disk, keyed by size and mtime, and a refresh
-// reads only the files that changed.
+// reads only the files that changed. `files` holds the Claude Code
+// transcripts and `codex` the Codex rollouts.
 
 const readIndex = () => {
   try {
     const index = JSON.parse(fs.readFileSync(INDEX_FILE, 'utf8'));
     if (index.version === INDEX_VERSION) {
-      return index;
+      return { codex: {}, ...index };
     }
   } catch {
     // No index yet, or an unreadable one. The first refresh builds it.
   }
-  return { version: INDEX_VERSION, files: {} };
+  return { version: INDEX_VERSION, files: {}, codex: {} };
 };
 
 const index = readIndex();
@@ -48,10 +51,13 @@ let scannedAt = null;
 let refreshing = null;
 
 const refresh = () => {
-  refreshing ??= refreshIndex(TRANSCRIPTS, index)
-    .then((changed) => {
+  refreshing ??= Promise.all([
+    refreshIndex(TRANSCRIPTS, index.files, parseClaude),
+    refreshIndex(ROLLOUTS, index.codex, parseRollout)
+  ])
+    .then((changes) => {
       scannedAt = Date.now();
-      if (changed) {
+      if (changes.some(Boolean)) {
         writeCache(INDEX_FILE, index);
       }
     })
@@ -105,9 +111,21 @@ const zoneOf = (requested) => {
 const usage = async (params) => {
   const days = Math.min(Math.max(Math.trunc(Number(params.get('days'))) || 30, 1), 366);
   const settings = readBedrockSettings(HOME);
+  const regionOf = readCodexProviders(HOME);
   const [rates] = await Promise.all([loadRates(settings.region), refresh()]);
+
+  // Codex can be set to another region than Claude Code. Each region has its own price file.
+  const providers = Object.values(index.codex).flatMap((file) => file.records.map((record) => record[10]));
+  const codexRegions = [...new Set(providers.map(regionOf).filter(Boolean))];
+  const codexRates = await Promise.all(codexRegions.map((region) => loadRates(region)));
+  const codex = {
+    files: index.codex,
+    regionOf,
+    tables: Object.fromEntries(codexRegions.map((region, i) => [region, codexRates[i].table]))
+  };
+
   const files = Object.values(index.files);
-  const common = { files: index.files, table: rates.table, settings, home: HOME };
+  const common = { files: index.files, codex, table: rates.table, settings, home: HOME };
   const bill = cachedBill();
   return {
     ...aggregate({ ...common, days, now: Date.now(), timeZone: zoneOf(params.get('tz')) }),
@@ -133,10 +151,12 @@ const usage = async (params) => {
       version: rates.table?.version ?? null,
       published: rates.table?.published ?? null,
       fetchedAt: rates.fetchedAt || null,
-      error: rates.error
+      error: rates.error ?? codexRates.find((loaded) => loaded.error)?.error ?? null,
+      codexRegions
     },
     transcripts: {
       files: files.length,
+      codexFiles: Object.keys(index.codex).length,
       responses: files.reduce((sum, file) => sum + file.records.length, 0),
       scannedAt
     }

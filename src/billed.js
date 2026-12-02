@@ -104,15 +104,20 @@ export const billError = (err, profile) =>
     ? `The ${profile} profile may not read Cost Explorer. Allow it the IAM action ce:GetCostAndUsage.`
     : `Cost Explorer: ${err?.message ?? 'the read failed'}`;
 
-// `USE1-anthropic.claude-fable-5-2-mantle-cache-read-tokens-standard`
-const CURRENT = /^[A-Z0-9]+-anthropic\.([a-z0-9.-]+?)-mantle-/;
+// `USE1-anthropic.claude-fable-5-2-mantle-cache-read-tokens-standard`,
+// `APS2-openai.gpt-6.1-sol-mantle-cache-write-tokens-30m-global-standard`
+const CURRENT = /^[A-Z0-9]+-((?:anthropic|openai)\.[a-z0-9.-]+?)-mantle-/;
 // `USE1-Claude4.5Sonnet-cache-read-input-token-count`
 const EARLIER = /^[A-Z0-9]+-Claude(\d+(?:\.\d+)?)(Haiku|Opus|Sonnet)-/;
 
 /** Below this much billed, a model with no transcript here is counted under "Other Bedrock use". */
 const MINOR_USD = 1;
 
-/** The Claude model a billed usage type belongs to, as a `modelKey`. Null for every other Bedrock charge. */
+/**
+ * The model a billed usage type belongs to, as a `modelKey`, for the models
+ * Claude Code and Codex run: Anthropic's and OpenAI's. Null for every other
+ * Bedrock charge.
+ */
 export const usageModel = (usageType) => {
   const current = usageType.match(CURRENT);
   if (current) {

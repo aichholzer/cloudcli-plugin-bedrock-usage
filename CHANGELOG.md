@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0, 2026-12-02
+
+### Added
+
+- Codex on Amazon Bedrock. The tab reads the Codex rollouts under `~/.codex/sessions`, counts each response once,
+  and prices OpenAI models from the price file of the region Codex is set to. A session on a provider other than
+  Bedrock is left out, and the tab says how many were.
+- A "By tool" table, shown when both Claude Code and Codex have use on Bedrock.
+- Rows for OpenAI models in the comparison with the bill.
+
+### Changed
+
+- The rates table names the region each model was priced in, and has one cache-write column that says how long
+  each rate keeps a write.
+
 ## 0.2.1, 2026-12-02
 
 ### Fixed

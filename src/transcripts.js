@@ -48,6 +48,18 @@ export const parseLine = (line) => {
 /** Claude Code names a project folder after the session's working directory. */
 export const projectSlug = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 
+/** Call `onLine` with each line of a file, read in chunks: a session file can run to tens of megabytes. */
+export const eachLine = async (file, onLine) => {
+  let rest = '';
+  const stream = fs.createReadStream(file, { encoding: 'utf8', highWaterMark: 1 << 20 });
+  for await (const chunk of stream) {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop();
+    lines.forEach(onLine);
+  }
+  onLine(rest);
+};
+
 /**
  * Every response in one transcript, counted once.
  *
@@ -73,14 +85,7 @@ export const parseTranscript = async (file, slug) => {
     }
   };
 
-  let rest = '';
-  const stream = fs.createReadStream(file, { encoding: 'utf8', highWaterMark: 1 << 20 });
-  for await (const chunk of stream) {
-    const lines = (rest + chunk).split('\n');
-    rest = lines.pop();
-    lines.forEach(take);
-  }
-  take(rest);
+  await eachLine(file, take);
 
   return {
     cwd,
@@ -116,14 +121,17 @@ const walk = async (dir, out) => {
   return out;
 };
 
+/** The reader for a Claude Code transcript at `rel`, a path under `~/.claude/projects`. */
+export const parseClaude = (file, rel) => parseTranscript(file, rel.split(path.sep)[0]);
+
 /**
- * Bring `index` up to date with the transcripts under `root`.
+ * Bring `files` up to date with the `.jsonl` files under `root`.
  *
- * `index.files` maps a path relative to `root` to `{ size, mtimeMs, cwd, records }`.
- * A file is read again when its size or mtime changed. Returns true when the
- * index changed.
+ * `files` maps a path relative to `root` to `{ size, mtimeMs, ...parse(file, rel) }`.
+ * A file is read again when its size or mtime changed. Returns true when
+ * `files` changed.
  */
-export const refreshIndex = async (root, index) => {
+export const refreshIndex = async (root, files, parse) => {
   const found = new Set();
   let changed = false;
   for (const file of (await walk(root, [])).sort()) {
@@ -135,21 +143,20 @@ export const refreshIndex = async (root, index) => {
       continue;
     }
     found.add(rel);
-    const known = index.files[rel];
+    const known = files[rel];
     if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) {
       continue;
     }
     try {
-      const parsed = await parseTranscript(file, rel.split(path.sep)[0]);
-      index.files[rel] = { size: stat.size, mtimeMs: stat.mtimeMs, ...parsed };
+      files[rel] = { size: stat.size, mtimeMs: stat.mtimeMs, ...(await parse(file, rel)) };
       changed = true;
     } catch {
       // Unreadable now. The next refresh tries again.
     }
   }
-  for (const rel of Object.keys(index.files)) {
+  for (const rel of Object.keys(files)) {
     if (!found.has(rel)) {
-      delete index.files[rel];
+      delete files[rel];
       changed = true;
     }
   }

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { parseLine, parseTranscript, projectSlug, refreshIndex } from '../src/transcripts.js';
+import { parseClaude, parseLine, parseTranscript, projectSlug, refreshIndex } from '../src/transcripts.js';
 import { line } from './fixtures.js';
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'transcripts-'));
@@ -88,7 +88,7 @@ test('the index reads new and changed transcripts, and drops deleted ones', asyn
   fs.writeFileSync(path.join(project, 'notes.txt'), 'not a transcript');
 
   const index = { files: {} };
-  assert.equal(await refreshIndex(root, index), true);
+  assert.equal(await refreshIndex(root, index.files, parseClaude), true);
   const mainKey = path.join('-home-u-projects-app', 'session-a.jsonl');
   const agentKey = path.join('-home-u-projects-app', 'session-a', 'subagents', 'agent-1.jsonl');
   assert.deepEqual(Object.keys(index.files).sort(), [agentKey, mainKey].sort());
@@ -97,12 +97,12 @@ test('the index reads new and changed transcripts, and drops deleted ones', asyn
 
   // An unchanged file is not read again: a marker left on its entry survives.
   index.files[mainKey].marker = true;
-  assert.equal(await refreshIndex(root, index), false);
+  assert.equal(await refreshIndex(root, index.files, parseClaude), false);
   assert.equal(index.files[mainKey].marker, true);
 
   fs.appendFileSync(main, line({ id: 'msg_3', usage: { output_tokens: 30 } }) + '\n');
   fs.rmSync(agent);
-  assert.equal(await refreshIndex(root, index), true);
+  assert.equal(await refreshIndex(root, index.files, parseClaude), true);
   assert.equal(index.files[mainKey].marker, undefined);
   assert.equal(index.files[mainKey].records.length, 2);
   assert.equal(index.files[agentKey], undefined);
@@ -110,7 +110,7 @@ test('the index reads new and changed transcripts, and drops deleted ones', asyn
 });
 
 test('a missing transcript folder is an empty index', async () => {
-  const index = { files: {} };
-  assert.equal(await refreshIndex(path.join(os.tmpdir(), 'no-such-folder-for-transcripts'), index), false);
-  assert.deepEqual(index.files, {});
+  const files = {};
+  assert.equal(await refreshIndex(path.join(os.tmpdir(), 'no-such-folder-for-transcripts'), files, parseClaude), false);
+  assert.deepEqual(files, {});
 });

@@ -137,7 +137,10 @@ test('the model of a billed usage type', () => {
   assert.equal(usageModel('APS2-Claude4.5Haiku-input-tokens-cross-region-global'), 'claude-haiku-4-5');
   assert.equal(usageModel('APS2-Claude4.6Opus-output-tokens'), 'claude-opus-4-6');
   assert.equal(usageModel(KIMI), null);
-  assert.equal(usageModel('APS2-openai.gpt-6.1-sol-mantle-cache-write-tokens-30m-global-standard'), null);
+  assert.equal(
+    usageModel('APS2-openai.gpt-6.1-sol-mantle-cache-write-tokens-30m-global-standard'),
+    'openai-gpt-6-1-sol'
+  );
   assert.equal(usageModel('APS2-TitanEmbeddingV2-Text-input-tokens'), null);
 });
 
