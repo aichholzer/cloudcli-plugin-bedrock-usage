@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1, 2026-12-02
+
+### Fixed
+
+- The "Billed by AWS" card showed the whole bill on one row and no billed amount for any model. Cost Explorer
+  reports Claude models under the service "Amazon Bedrock Service", with the model in the usage type. A read now
+  asks for the usage types and adds them up per model.
+- The comparison included the day before the read, which Cost Explorer had not filled yet. It now ends on the last
+  day the bill holds a charge for.
+
+### Changed
+
+- A read of the bill is two Cost Explorer requests, US$0.02, where it was one. The card says how many the last read
+  took. A bill kept by 0.2.0 is read again.
+
 ## 0.2.0, 2026-12-02
 
 ### Added

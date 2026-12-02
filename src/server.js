@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { readCredentials } from './aws.js';
-import { BILL_DAYS, billError, compare, readBill } from './billed.js';
+import { BILL_DAYS, BILL_VERSION, billError, compare, readBill } from './billed.js';
 import { aggregate } from './history.js';
 import { createRateLoader, offerUrl } from './pricing.js';
 import { readBedrockSettings } from './settings.js';
@@ -63,13 +63,14 @@ const refresh = () => {
 
 // ── The bill ───────────────────────────────────────────────────────────
 //
-// A read of Cost Explorer costs USD 0.01. It happens on POST /billed only,
-// which the tab sends when its button is pressed. GET /usage shows the last
-// read from disk and never calls AWS.
+// A read of Cost Explorer costs USD 0.01 per request. It happens on POST
+// /billed only, which the tab sends when its button is pressed. GET /usage
+// shows the last read from disk and never calls AWS.
 
 const cachedBill = () => {
   try {
-    return JSON.parse(fs.readFileSync(BILL_FILE, 'utf8'));
+    const bill = JSON.parse(fs.readFileSync(BILL_FILE, 'utf8'));
+    return bill.version === BILL_VERSION ? bill : null;
   } catch {
     return null;
   }
@@ -111,7 +112,7 @@ const usage = async (params) => {
   return {
     ...aggregate({ ...common, days, now: Date.now(), timeZone: zoneOf(params.get('tz')) }),
     // The bill is in UTC days. The estimate beside it covers the same days,
-    // ending on the last full day the bill holds.
+    // ending on the last day the bill holds a charge for.
     billed: bill
       ? compare(
           bill,
@@ -120,7 +121,8 @@ const usage = async (params) => {
             days: Math.min(days, BILL_DAYS),
             now: Date.parse(`${bill.to}T23:59:59Z`),
             timeZone: 'UTC'
-          })
+          }),
+          rates.table
         )
       : null,
     pricing: {

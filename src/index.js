@@ -433,8 +433,15 @@ const billedBody = (billed, showDays, toggleDays) => {
       el(
         'p',
         {},
-        `Read ${stamp(billed.readAt)}. The bill is the usage charge for all Bedrock use on the account. ` +
-          'The estimate is Claude Code on this machine, for the same days. Cost Explorer can run a day behind.'
+        `Read ${stamp(billed.readAt)} in ${billed.requests} Cost Explorer requests, ${usd(billed.requests * 0.01)}. ` +
+          'The days end on the last one Cost Explorer holds a charge for.'
+      ),
+      el(
+        'p',
+        {},
+        'The bill is the usage charge for all Bedrock use on the account. The estimate is Claude Code on this ' +
+          'machine, for the same days. A bill above the estimate is use the transcripts here do not hold: another ' +
+          'machine, another tool, or a deleted session.'
       )
     )
   ];
@@ -585,7 +592,9 @@ export const mount = (container, api) => {
   };
 
   const billedCard = ({ billed, pricing }) => {
-    const label = state.billBusy ? 'Reading the bill' : billed ? 'Read again, US$0.01' : 'Read the bill, US$0.01';
+    // A read is one request for the service names and one or more for the usage types, at US$0.01 each.
+    const price = billed ? `about ${usd(billed.requests * 0.01)}` : 'from US$0.02';
+    const label = state.billBusy ? 'Reading the bill' : `${billed ? 'Read again' : 'Read the bill'}, ${price}`;
     const toggleDays = () => {
       state.showDays = !state.showDays;
       render();
@@ -604,6 +613,7 @@ export const mount = (container, api) => {
         el('button', { type: 'button', class: 'bu-btn', disabled: state.billBusy, onclick: readBill }, label)
       ),
       state.billError && warning(state.billError, true),
+      billed?.truncated && warning('The last read stopped after ten requests. The bill below is incomplete.', true),
       billed
         ? billedBody(billed, state.showDays, toggleDays)
         : el(
@@ -612,7 +622,8 @@ export const mount = (container, api) => {
             el(
               'p',
               {},
-              'Compare the estimate with the bill in Cost Explorer. One read costs US$0.01 and needs the IAM action ',
+              'Compare the estimate with the bill in Cost Explorer. A read is two or more requests at US$0.01 each ',
+              'and needs the IAM action ',
               el('code', {}, 'ce:GetCostAndUsage'),
               ` on the ${pricing.profile} profile. Nothing is read until the button is pressed.`
             )

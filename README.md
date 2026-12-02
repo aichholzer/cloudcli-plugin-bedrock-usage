@@ -53,7 +53,11 @@ The **Billed by AWS** card reads Cost Explorer and puts the usage charge beside 
 day.
 
 - A read happens when the button is pressed, and at no other time. AWS charges US$0.01 per Cost Explorer request.
-  A read is one request unless Cost Explorer pages its answer.
+  A read is two requests, more when Cost Explorer pages its answer: one for the names of the account's Bedrock
+  services, one for what each of their usage types cost per day.
+- A billed usage type names its model, as in `USE1-anthropic.claude-fable-5-2-mantle-output-tokens-standard`. The
+  card adds the usage types up per model. Charges for other models and features share the row "Other Bedrock
+  use", along with any Claude model that has no transcript here and under a dollar billed.
 - The read uses the profile named by `AWS_PROFILE` in the `env` block of `~/.claude/settings.json`, or `default`,
   with its keys from `~/.aws/credentials`. Static keys are the only kind supported. An SSO, role, or
   `credential_process` profile has none in that file.
@@ -73,9 +77,22 @@ What the two columns hold:
 
 - The bill is the usage charge for every use of Bedrock on the account, with credits, refunds, and tax left out.
   The estimate is Claude Code on this machine.
-- Cost Explorer works in UTC days. The card compares the same UTC days on both sides, ending on the last full day
-  in the bill.
-- Cost Explorer can run a day behind.
+- A bill above the estimate is use the transcripts here do not hold: another machine, another tool, or a deleted
+  session.
+- Cost Explorer works in UTC days and can run a day behind. The card compares the same UTC days on both sides,
+  ending on the last day the bill holds a charge for.
+
+### Checked against a bill
+
+One account's bill for September to November 2026, read on 2026-12-02:
+
+- The billed rate of every Claude usage type in `us-east-1` equalled the rate in the price file, in each of the
+  three months: 87 pairs of usage type and month.
+- A `us.` inference profile was billed at the regional rate.
+- Over six days with no other use of the account, the transcripts held 96% to 99.9% of the billed cache-read,
+  cache-write, and output tokens of each model.
+- Billed uncached input tokens were about a hundred times the count in the transcripts, and under 1% of the cost.
+  Claude Code makes requests that reach no transcript.
 
 ## Limits
 
@@ -86,7 +103,8 @@ What the two columns hold:
   with the current one.
 - A response on a service tier other than standard, or of a model the price file lacks, is shown as unpriced. Its
   tokens are counted and its cost is left out.
-- Use from another machine is absent unless its transcripts were copied here.
+- Use from another machine is absent unless its transcripts were copied here. So is every use of Bedrock outside
+  Claude Code.
 
 ## The transcript index
 
