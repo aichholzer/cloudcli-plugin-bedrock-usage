@@ -131,9 +131,10 @@ Codex on Bedrock has not been checked against a bill. See "Limits".
   tokens are counted and its cost is left out.
 - Use from another machine is absent unless its session files were copied here. So is every use of Bedrock
   outside Claude Code and Codex.
-- Codex support follows the rollout format and the Codex and AWS documentation, and was tested with rollouts from
-  OpenAI's own service. No session on Bedrock was at hand. Two things are unchecked there: whether Codex fills
-  `cache_write_input_tokens`, and whether that count sits inside `input_tokens`, as the plugin assumes.
+- Codex support was checked against one two-turn session on Bedrock, Codex CLI 0.173.0 on the `amazon-bedrock`
+  provider. Codex fills `cached_input_tokens` and `cache_write_input_tokens` there, both counts sit inside
+  `input_tokens`, and the plugin's split equalled the session file. The `amazon-bedrock-runtime` provider and a
+  provider with a Bedrock `base_url` were not run. No Codex use has been checked against a bill.
 
 ## The session index
 
